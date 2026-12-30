@@ -1,37 +1,42 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Stage, Layer } from 'react-konva';
-import dynamic from 'next/dynamic';
-import ControlPanel from './components/ControlPanel';
-import InputPopup from './components/InputPopup';
-import DFAInfoPanel from './components/DFAInfoPanel';
-import { Node, NodeMap, HighlightedTransition, StageProps, DFAState } from './type';
+
+
 import Konva from 'konva';
 import { KonvaEventObject } from 'konva/lib/Node';
-import { useTheme } from '../../app/context/ThemeContext';
-import TestInputPanel from './components/TestInputPanel';
-import { 
-  deserializeDFA, 
-  encodeDFAForURL, 
-  validateDFA, 
-  getNextConfiguration,
-  batchTestDFA
-} from './utils/dfaSerializer';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import JsonInputDialog from './components/JsonInputDialog';
+import React, { useEffect, useRef, useState } from 'react';
+import { useAuthState } from 'react-firebase-hooks/auth';
+import { Layer, Stage } from 'react-konva';
+import SaveMachineToast from '../../app/components/SaveMachineToast';
+import { useTheme } from '../../app/context/ThemeContext';
 import { auth } from '../../lib/firebase';
 import { saveMachine } from '../../lib/machineService';
-import SaveMachineToast from '../../app/components/SaveMachineToast';
-import { useAuthState } from 'react-firebase-hooks/auth';
-import ProblemPanel from './components/ProblemPanel';
+import ControlPanel from './components/ControlPanel';
+import DFAInfoPanel from './components/DFAInfoPanel';
+// Import generic components
+import InputPopup from '../../shared/components/InputPopup';
+import JsonInputDialog from '../../shared/components/JsonInputDialog';
+import ProblemPanel from '../../shared/components/ProblemPanel';
+import TestInputPanel from '../../shared/components/TestInputPanel';
+import { getFieldsForSimulator, formatTransitionValue } from '../../shared/configs/inputConfigs';
+import { DFA_PROBLEMS } from './problemsets/problems';
+import { DFAState, HighlightedTransition, Node, NodeMap, StageProps } from './type';
+import {
+  batchTestDFA,
+  deserializeDFA,
+  encodeDFAForURL,
+  getNextConfiguration,
+  validateDFA
+} from './utils/dfaSerializer';
 
 // Dynamically import the NodeCanvas component to prevent SSR issues with Konva
 const DynamicNodeCanvas = dynamic(() => import('./components/NodeCanvas'), {
   ssr: false,
 });
 
-const DynamicGridCanvas = dynamic(() => import('./components/Grid'), {
+const DynamicGridCanvas = dynamic(() => import('../../shared/components/Grid'), {
   ssr: false,
 });
 
@@ -221,15 +226,11 @@ const AutomataSimulator: React.FC<DFASimulatorProps> = ({ initialDFA, problemId 
     );
   };
 
-  const handleSymbolInputSubmit = (transitionInfo: string): void => {
+  const handleTransitionSubmit = (values: Record<string, string>): void => {
+    const transitionInfo = formatTransitionValue('DFA', values);
+    
     if (!transitionInfo) {
       console.warn("Invalid transition format");
-      return;
-    }
-    
-    // Verify transition format is a single input symbol 
-    if (transitionInfo.length === 0) {
-      console.warn("Transition must be a single input symbol");
       return;
     }
     
@@ -774,15 +775,17 @@ const AutomataSimulator: React.FC<DFASimulatorProps> = ({ initialDFA, problemId 
       {/* Only show TestInputPanel in regular mode (not when solving a problem) */}
       {!isProblemMode && (
         <TestInputPanel 
+          simulatorType="DFA"
           onTestInput={handleTestInput} 
-          onShareDFA={shareDFA}
+          onShareMachine={shareDFA}
         />
       )}
       
       {/* Only show the problem panel if problem info is provided */}
-      {isProblemMode && (
+      {isProblemMode && problemId && DFA_PROBLEMS[problemId] && (
         <ProblemPanel 
-          problemId={problemId}
+          problem={DFA_PROBLEMS[problemId]}
+          simulatorType="DFA"
           onTestSolution={handleBatchTest}
         />
       )}
@@ -855,7 +858,9 @@ const AutomataSimulator: React.FC<DFASimulatorProps> = ({ initialDFA, problemId 
         <InputPopup
           isOpen={isPopupOpen}
           onClose={handleInputClose}
-          onSubmit={handleSymbolInputSubmit}
+          onSubmit={handleTransitionSubmit}
+          title="Add Transition"
+          fields={getFieldsForSimulator('DFA')}
         />
       )}
       
@@ -863,8 +868,9 @@ const AutomataSimulator: React.FC<DFASimulatorProps> = ({ initialDFA, problemId 
         isOpen={jsonInputOpen}
         onClose={() => setJsonInputOpen(false)}
         onSubmit={handleJsonInputSubmit}
-        jsonInput={jsonInput}
-        setJsonInput={setJsonInput}
+        value={jsonInput}
+        onChange={setJsonInput}
+        simulatorType="DFA"
       />
       
       <SaveMachineToast

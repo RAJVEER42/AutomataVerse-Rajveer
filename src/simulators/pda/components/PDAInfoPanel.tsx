@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import DraggablePanel from './DraggablePanel';
+import DraggablePanel from '../../../shared/components/DraggablePanel';
 import { useTheme } from '../../../app/context/ThemeContext';
 
 interface PDAInfoPanelProps {
@@ -28,7 +28,7 @@ const PDAInfoPanel: React.FC<PDAInfoPanelProps> = ({
   const { theme } = useTheme();
   
   return (
-    <DraggablePanel title="Pushdown Automaton Information" defaultPosition={{ x: 20, y: 380 }} width={280}>
+    <DraggablePanel title="PDA Information" defaultPosition={{ x: 20, y: 350 }} width={250}>
       <div className="space-y-4">
         <div>
           <h3 className={`text-sm font-medium mb-1 ${theme === 'dark' ? 'text-gray-300' : 'text-gray-700'}`}>

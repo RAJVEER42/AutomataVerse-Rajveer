@@ -1,42 +1,52 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Stage, Layer } from 'react-konva';
-import dynamic from 'next/dynamic';
-import ControlPanel from './components/ControlPanel';
-import InputPopup from './components/InputPopup';
-import TapePanel from './components/TapePanel';
-import { Node, NodeMap, HighlightedTransition, StageProps, TMState, Tape, TapeMode } from './type';
+
+
+
 import Konva from 'konva';
 import { KonvaEventObject } from 'konva/lib/Node';
-import { useTheme } from '../../app/context/ThemeContext';
-import TMInfoPanel from './components/TMInfoPanel';
-import TestInputPanel from './components/TestInputPanel';
-import { 
-  deserializeTM, 
-  SerializedTM, 
-  serializeTM, 
-  encodeTMForURL, 
-  validateTM, 
-  getNextConfiguration, 
-  applyTransition, 
-  canTakeTransition,
-  batchTestTM
-} from './utils/tmSerializer';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import JsonInputDialog from './components/JsonInputDialog';
-import { auth, getCurrentUser } from '../../lib/firebase';
-import { saveMachine } from '../../lib/machineService';
-import SaveMachineToast from '../../app/components/SaveMachineToast';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuthState } from 'react-firebase-hooks/auth';
-import ProblemPanel from './components/ProblemPanel';
+import { Layer, Stage } from 'react-konva';
+import SaveMachineToast from '../../app/components/SaveMachineToast';
+import { useTheme } from '../../app/context/ThemeContext';
+import { auth } from '../../lib/firebase';
+import { saveMachine } from '../../lib/machineService';
+import ControlPanel from './components/ControlPanel';
+import TapePanel from './components/TapePanel';
+import TMInfoPanel from './components/TMInfoPanel';
+// Import generic components
+import InputPopup from '../../shared/components/InputPopup';
+import JsonInputDialog from '../../shared/components/JsonInputDialog';
+import ProblemPanel from '../../shared/components/ProblemPanel';
+import TestInputPanel from '../../shared/components/TestInputPanel';
+import { getFieldsForSimulator, formatTransitionValue } from '../../shared/configs/inputConfigs';
+import { TM_PROBLEMS } from './problemsets/problems';
+import {
+  Node,
+  NodeMap,
+  StageProps,
+  HighlightedTransition,
+  Tape,
+  TapeMode,
+  TMState
+} from './type';
+import {
+  batchTestTM,
+  deserializeTM,
+  encodeTMForURL,
+  getNextConfiguration,
+  validateTM
+} from './utils/tmSerializer';
 
 // Dynamically import the NodeCanvas component to prevent SSR issues with Konva
 const DynamicNodeCanvas = dynamic(() => import('./components/NodeCanvas'), {
   ssr: false,
 });
 
-const DynamicGridCanvas = dynamic(() => import('./components/Grid'), {
+const DynamicGridCanvas = dynamic(() => import('../../shared/components/Grid'), {
   ssr: false,
 });
 
@@ -254,33 +264,12 @@ const AutomataSimulator: React.FC<TuringMachineSimulatorProps> = ({ initialTM, p
     );
   };
 
-  const handleSymbolInputSubmit = (transitionInfo: string): void => {
+  const handleTransitionSubmit = (values: Record<string, string>): void => {
+    const transitionInfo = formatTransitionValue('TM', values);
+    
     if (!transitionInfo) {
       console.warn("Invalid transition format");
       return;
-    }
-    
-    // For multi-tape TM, verify each tape transition part has 3 components
-    const tapeParts = transitionInfo.split(';');
-    
-    if (tapeParts.length !== (tapeMode === '1-tape' ? 1 : tapeMode === '2-tape' ? 2 : 3)) {
-      console.warn(`Expected ${tapeMode} transitions, got ${tapeParts.length}`);
-      return;
-    }
-    
-    for (const tapePart of tapeParts) {
-      const components = tapePart.split(',');
-      if (components.length !== 3) {
-        console.warn(`Invalid transition format: ${tapePart}. Expected format is "read,write,direction"`);
-        return;
-      }
-      
-      // Validate direction
-      const direction = components[2];
-      if (direction !== 'L' && direction !== 'R' && direction !== 'S') {
-        console.warn(`Invalid direction: ${direction}. Must be 'L', 'R', or 'S'`);
-        return;
-      }
     }
     
     if (!targetNode) {
@@ -868,8 +857,9 @@ const AutomataSimulator: React.FC<TuringMachineSimulatorProps> = ({ initialTM, p
       
       {!problemId && (
         <TestInputPanel 
+          simulatorType="TM"
           onTestInput={handleTestInput} 
-          onShareTM={shareTM}
+          onShareMachine={shareTM}
         />
       )}
       
@@ -941,8 +931,9 @@ const AutomataSimulator: React.FC<TuringMachineSimulatorProps> = ({ initialTM, p
         <InputPopup
           isOpen={isPopupOpen}
           onClose={handleInputClose}
-          onSubmit={handleSymbolInputSubmit}
-          tapeMode={tapeMode}
+          onSubmit={handleTransitionSubmit}
+          title="Add Transition"
+          fields={getFieldsForSimulator('TM')}
         />
       )}
       
@@ -950,8 +941,9 @@ const AutomataSimulator: React.FC<TuringMachineSimulatorProps> = ({ initialTM, p
         isOpen={jsonInputOpen}
         onClose={() => setJsonInputOpen(false)}
         onSubmit={handleJsonInputSubmit}
-        jsonInput={jsonInput}
-        setJsonInput={setJsonInput}
+        value={jsonInput}
+        onChange={setJsonInput}
+        simulatorType="TM"
       />
       
       {/* Save machine toast/modal */}
@@ -962,9 +954,10 @@ const AutomataSimulator: React.FC<TuringMachineSimulatorProps> = ({ initialTM, p
       />
       
       {/* Add the problem panel if a problem ID is provided */}
-      {problemId && (
+      {problemId && TM_PROBLEMS[problemId] && (
         <ProblemPanel
-          problemId={problemId}
+          problem={TM_PROBLEMS[problemId]}
+          simulatorType="TM"
           onTestSolution={handleTestSolution}
         />
       )}

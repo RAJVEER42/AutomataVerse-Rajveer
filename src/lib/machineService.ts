@@ -1,5 +1,17 @@
 import { db } from './firebase';
-import { collection, addDoc, query, where, getDocs, Timestamp, DocumentData, orderBy, onSnapshot } from 'firebase/firestore';
+import {
+  collection,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  query,
+  where,
+  getDocs,
+  Timestamp,
+  DocumentData,
+  onSnapshot
+} from 'firebase/firestore';
 
 export interface SavedMachine {
   id?: string;
@@ -10,6 +22,14 @@ export interface SavedMachine {
   machineType: string;
   createdAt: Timestamp;
 }
+
+const sortMachinesByDate = (machines: SavedMachine[]): SavedMachine[] =>
+  machines.sort((a, b) => {
+    if (a.createdAt && b.createdAt) {
+      return b.createdAt.toMillis() - a.createdAt.toMillis(); // descending order
+    }
+    return 0;
+  });
 
 /**
  * Save a machine to Firebase
@@ -28,6 +48,35 @@ export const saveMachine = async (machine: Omit<SavedMachine, 'id' | 'createdAt'
 };
 
 /**
+ * Update a saved machine's title or description
+ */
+export const updateMachine = async (
+  machineId: string,
+  updates: Partial<Pick<SavedMachine, 'title' | 'description'>>
+): Promise<void> => {
+  try {
+    const machineRef = doc(db, 'machines', machineId);
+    await updateDoc(machineRef, updates);
+  } catch (error) {
+    console.error('Error updating machine:', error);
+    throw new Error('Failed to update machine');
+  }
+};
+
+/**
+ * Delete a saved machine from Firebase
+ */
+export const deleteMachine = async (machineId: string): Promise<void> => {
+  try {
+    const machineRef = doc(db, 'machines', machineId);
+    await deleteDoc(machineRef);
+  } catch (error) {
+    console.error('Error deleting machine:', error);
+    throw new Error('Failed to delete machine');
+  }
+};
+
+/**
  * Get all machines for a specific user
  */
 export const getUserMachines = async (userId: string): Promise<SavedMachine[]> => {
@@ -35,14 +84,14 @@ export const getUserMachines = async (userId: string): Promise<SavedMachine[]> =
     const machinesRef = collection(db, 'machines');
     // Create a query that works without a composite index
     const q = query(
-      machinesRef, 
+      machinesRef,
       where('userId', '==', userId)
       // Removed orderBy to avoid requiring composite index
     );
-    
+
     const querySnapshot = await getDocs(q);
     const machines: SavedMachine[] = [];
-    
+
     querySnapshot.forEach((doc) => {
       const data = doc.data() as DocumentData;
       machines.push({
@@ -55,17 +104,9 @@ export const getUserMachines = async (userId: string): Promise<SavedMachine[]> =
         createdAt: data.createdAt
       });
     });
-    
+
     // Sort locally instead of in the query
-    machines.sort((a, b) => {
-      // Make sure createdAt is a Timestamp object and can be compared
-      if (a.createdAt && b.createdAt) {
-        return b.createdAt.toMillis() - a.createdAt.toMillis(); // descending order
-      }
-      return 0;
-    });
-    
-    return machines;
+    return sortMachinesByDate(machines);
   } catch (error) {
     console.error('Error getting user machines:', error);
     throw new Error('Failed to get user machines');
@@ -79,23 +120,23 @@ export const getUserMachines = async (userId: string): Promise<SavedMachine[]> =
  * @returns A function that unsubscribes the listener
  */
 export const listenToUserMachines = (
-  userId: string, 
+  userId: string,
   callback: (machines: SavedMachine[]) => void
 ): (() => void) => {
   const machinesRef = collection(db, 'machines');
-  
+
   // Create a query that works without a composite index
   // Just filter by userId without ordering for now
   const q = query(
-    machinesRef, 
+    machinesRef,
     where('userId', '==', userId)
     // Removed orderBy to avoid requiring composite index
   );
-  
+
   // Set up the listener
   const unsubscribe = onSnapshot(q, (querySnapshot) => {
     const machines: SavedMachine[] = [];
-    
+
     querySnapshot.forEach((doc) => {
       const data = doc.data() as DocumentData;
       machines.push({
@@ -108,36 +149,20 @@ export const listenToUserMachines = (
         createdAt: data.createdAt
       });
     });
-    
+
     // Sort locally instead of in the query
-    machines.sort((a, b) => {
-      // Make sure createdAt is a Timestamp object and can be compared
-      if (a.createdAt && b.createdAt) {
-        return b.createdAt.toMillis() - a.createdAt.toMillis(); // descending order
-      }
-      return 0;
-    });
-    
-    // Call the callback with the updated machines
-    callback(machines);
+    callback(sortMachinesByDate(machines));
   }, (error) => {
     console.error('Error listening to user machines:', error);
-    
+
     // Fallback to one-time fetch if listener fails
     getUserMachines(userId)
       .then(machines => {
-        // Sort locally
-        machines.sort((a, b) => {
-          if (a.createdAt && b.createdAt) {
-            return b.createdAt.toMillis() - a.createdAt.toMillis();
-          }
-          return 0;
-        });
-        callback(machines);
+        callback(sortMachinesByDate(machines));
       })
       .catch(err => console.error('Fallback fetch also failed:', err));
   });
-  
+
   // Return the unsubscribe function
   return unsubscribe;
 }; 

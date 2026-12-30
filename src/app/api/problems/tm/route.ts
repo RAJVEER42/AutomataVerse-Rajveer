@@ -6,10 +6,17 @@ export async function GET(request: NextRequest) {
   const problemId = searchParams.get('id');
 
   if (!problemId) {
-    // If no ID is provided, return all TM problems
+    // If no ID is provided, return all TM problems without accept/reject arrays
+    const sanitizedProblems = Object.fromEntries(
+      Object.entries(TM_PROBLEMS).map(([key, problem]) => {
+        const { accept, reject, ...sanitizedProblem } = problem;
+        return [key, sanitizedProblem];
+      })
+    );
+
     return NextResponse.json({
-      problems: TM_PROBLEMS,
-      count: Object.keys(TM_PROBLEMS).length
+      problems: sanitizedProblems,
+      count: Object.keys(sanitizedProblems).length
     });
   }
 
@@ -23,6 +30,7 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // Return the full problem (including accept/reject arrays)
-  return NextResponse.json({ problem });
+  // Return the sanitized problem without accept/reject arrays
+  const { accept, reject, ...sanitizedProblem } = problem;
+  return NextResponse.json({ problem: sanitizedProblem });
 } 

@@ -228,9 +228,6 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 4. Push to the branch (`git push origin feature/amazing-feature`)
 5. Open a Pull Request
 
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
 
@@ -239,6 +236,10 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - Special thanks to the theoretical computer science community for their fundamental work
 
 ---
+
+## License
+
+This project is licensed under the [Creative Commons Attribution-NonCommercial 4.0 International License (CC BY-NC 4.0)](https://creativecommons.org/licenses/by-nc/4.0/).
 
 © 2023-2025 Automata-Verse Team
 
