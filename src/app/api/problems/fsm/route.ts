@@ -17,7 +17,8 @@ export async function GET(request: Request) {
         );
       }
       
-      return NextResponse.json(problem);
+      const { solution, ...sanitizedProblem } = problem;
+      return NextResponse.json(sanitizedProblem);
     } else {
       // Otherwise, return a list of all problems (without solutions)
       const problemSummaries = fsmProblems.map(({ id, title, description, machineType, difficulty }) => ({
