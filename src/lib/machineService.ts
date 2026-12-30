@@ -1,5 +1,17 @@
 import { db } from './firebase';
-import { collection, addDoc, query, where, getDocs, Timestamp, DocumentData, onSnapshot } from 'firebase/firestore';
+import {
+  collection,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  query,
+  where,
+  getDocs,
+  Timestamp,
+  DocumentData,
+  onSnapshot
+} from 'firebase/firestore';
 
 export interface SavedMachine {
   id?: string;
@@ -32,6 +44,35 @@ export const saveMachine = async (machine: Omit<SavedMachine, 'id' | 'createdAt'
   } catch (error) {
     console.error('Error saving machine:', error);
     throw new Error('Failed to save machine');
+  }
+};
+
+/**
+ * Update a saved machine's title or description
+ */
+export const updateMachine = async (
+  machineId: string,
+  updates: Partial<Pick<SavedMachine, 'title' | 'description'>>
+): Promise<void> => {
+  try {
+    const machineRef = doc(db, 'machines', machineId);
+    await updateDoc(machineRef, updates);
+  } catch (error) {
+    console.error('Error updating machine:', error);
+    throw new Error('Failed to update machine');
+  }
+};
+
+/**
+ * Delete a saved machine from Firebase
+ */
+export const deleteMachine = async (machineId: string): Promise<void> => {
+  try {
+    const machineRef = doc(db, 'machines', machineId);
+    await deleteDoc(machineRef);
+  } catch (error) {
+    console.error('Error deleting machine:', error);
+    throw new Error('Failed to delete machine');
   }
 };
 

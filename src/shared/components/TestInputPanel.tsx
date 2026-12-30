@@ -16,6 +16,7 @@ export interface TestInputPanelProps {
   isVisible?: boolean;
   simulatorType: 'DFA' | 'NFA' | 'PDA' | 'TM' | 'FSM';
   onTestInput: (input: string) => void;
+  onBatchTest?: (inputs: string[]) => TestResult[] | void;
   onShareMachine?: () => void;
   disabled?: boolean;
   title?: string;
@@ -26,6 +27,7 @@ const TestInputPanel: React.FC<TestInputPanelProps> = ({
   isVisible = true,
   simulatorType,
   onTestInput,
+  onBatchTest,
   onShareMachine,
   disabled = false,
   title,
@@ -34,6 +36,9 @@ const TestInputPanel: React.FC<TestInputPanelProps> = ({
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const [testInput, setTestInput] = useState('');
+  const [mode, setMode] = useState<'single' | 'batch'>('single');
+  const [batchInput, setBatchInput] = useState('');
+  const [batchResults, setBatchResults] = useState<TestResult[]>([]);
 
   const defaultTitle = `Test ${simulatorType}`;
 
@@ -44,6 +49,20 @@ const TestInputPanel: React.FC<TestInputPanelProps> = ({
     if (testInput.trim() && !disabled) {
       onTestInput(testInput.trim());
       setTestInput('');
+    }
+  };
+
+  const handleBatchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onBatchTest || disabled) return;
+    const inputs = batchInput
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (inputs.length === 0) return;
+    const results = onBatchTest(inputs);
+    if (Array.isArray(results)) {
+      setBatchResults(results);
     }
   };
 
@@ -72,7 +91,93 @@ const TestInputPanel: React.FC<TestInputPanelProps> = ({
       stackOrder={2}
     >
       <div className="space-y-3">
-        {/* Input Form */}
+        {onBatchTest && (
+          <div className={`flex rounded p-0.5 text-xs font-medium ${isDark ? 'bg-gray-800' : 'bg-gray-100'}`}>
+            <button
+              type="button"
+              onClick={() => setMode('single')}
+              className={`flex-1 py-1 rounded transition-colors ${
+                mode === 'single'
+                  ? isDark ? 'bg-gray-700 text-white' : 'bg-white text-gray-900 shadow-sm'
+                  : isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Single
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('batch')}
+              className={`flex-1 py-1 rounded transition-colors ${
+                mode === 'batch'
+                  ? isDark ? 'bg-gray-700 text-white' : 'bg-white text-gray-900 shadow-sm'
+                  : isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-600 hover:text-gray-900'
+              }`}
+            >
+              Batch
+            </button>
+          </div>
+        )}
+
+        {mode === 'batch' && onBatchTest ? (
+          <form onSubmit={handleBatchSubmit} className="space-y-2">
+            <div>
+              <label className={`block text-sm font-medium mb-1 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                One string per line
+              </label>
+              <textarea
+                value={batchInput}
+                onChange={(e) => setBatchInput(e.target.value)}
+                rows={4}
+                placeholder={'ab\nabab\naabb'}
+                disabled={disabled}
+                className={`w-full px-3 py-2 rounded font-mono text-xs transition-colors ${
+                  disabled
+                    ? `${isDark ? 'bg-gray-800 text-gray-500' : 'bg-gray-100 text-gray-400'} cursor-not-allowed opacity-50`
+                    : isDark
+                      ? 'bg-gray-800 border-gray-700 focus:border-blue-500 text-white placeholder-gray-400'
+                      : 'bg-white border border-gray-300 focus:border-blue-500 text-gray-900 placeholder-gray-500'
+                } focus:ring-1 focus:ring-blue-500 focus:outline-none`}
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={!batchInput.trim() || disabled}
+              className={`w-full py-2 px-4 rounded text-sm font-medium transition-colors ${
+                !batchInput.trim() || disabled
+                  ? `${isDark ? 'bg-gray-800 text-gray-500' : 'bg-gray-100 text-gray-400'} cursor-not-allowed`
+                  : isDark
+                    ? 'bg-gray-800 hover:bg-gray-700 text-green-400 hover:text-green-300'
+                    : 'bg-white hover:bg-gray-100 text-green-600 hover:text-green-700 border border-gray-300'
+              }`}
+            >
+              Run Batch
+            </button>
+            {batchResults.length > 0 && (
+              <div className={`max-h-40 overflow-y-auto rounded border text-xs ${isDark ? 'border-gray-700' : 'border-gray-200'}`}>
+                <table className="w-full">
+                  <tbody>
+                    {batchResults.map((result, idx) => (
+                      <tr
+                        key={`${result.input}-${idx}`}
+                        className={isDark ? 'border-b border-gray-700 last:border-b-0' : 'border-b border-gray-200 last:border-b-0'}
+                      >
+                        <td className="px-2 py-1 font-mono truncate max-w-[130px]">{result.input}</td>
+                        <td
+                          className={`px-2 py-1 text-right font-semibold ${
+                            result.accepted ? 'text-green-500' : 'text-red-500'
+                          }`}
+                        >
+                          {result.accepted ? 'Accept' : 'Reject'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </form>
+        ) : (
+        /* Input Form */
         <form onSubmit={handleSubmit} className="space-y-2">
           <div>
             <label className={`block text-sm font-medium mb-1 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
@@ -140,6 +245,7 @@ const TestInputPanel: React.FC<TestInputPanelProps> = ({
             )}
           </div>
         </form>
+        )}
       </div>
     </DraggablePanel>
   );

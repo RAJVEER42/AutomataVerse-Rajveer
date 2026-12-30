@@ -8,9 +8,15 @@ import dynamic from "next/dynamic";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { logoutUser } from "../store/authSlice";
 import { useRouter } from "next/navigation";
-import { getUserMachines, SavedMachine } from "../../lib/machineService";
-import { listenToUserMachines } from "../../lib/machineService";
+import {
+  getUserMachines,
+  listenToUserMachines,
+  updateMachine,
+  deleteMachine,
+  SavedMachine,
+} from "../../lib/machineService";
 import { getUserStreak, updateUserStreak } from "../../lib/streakService";
+import { getSimulationCount } from "../../lib/simulationStatsService";
 import { Timestamp } from "firebase/firestore";
 
 // Machine details modal
@@ -18,13 +24,71 @@ interface MachineModalProps {
   machine: SavedMachine | null;
   isOpen: boolean;
   onClose: () => void;
+  onUpdate: (machineId: string, updates: { title: string; description: string }) => Promise<void>;
+  onDelete: (machineId: string) => Promise<void>;
 }
 
-const MachineDetailsModal: React.FC<MachineModalProps> = ({ machine, isOpen, onClose }) => {
+const MachineDetailsModal: React.FC<MachineModalProps> = ({
+  machine,
+  isOpen,
+  onClose,
+  onUpdate,
+  onDelete,
+}) => {
   const { theme } = useTheme();
-  const router = useRouter();
-  
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (machine) {
+      setEditTitle(machine.title);
+      setEditDescription(machine.description || "");
+      setIsEditing(false);
+      setIsConfirmingDelete(false);
+      setActionError(null);
+    }
+  }, [machine, isOpen]);
+
   if (!machine || !isOpen) return null;
+
+  const handleSaveEdit = async () => {
+    if (!machine.id || !editTitle.trim()) {
+      setActionError("Title cannot be empty.");
+      return;
+    }
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await onUpdate(machine.id, {
+        title: editTitle.trim(),
+        description: editDescription.trim(),
+      });
+      setIsEditing(false);
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : "Failed to update machine.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!machine.id) return;
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await onDelete(machine.id);
+      onClose();
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : "Failed to delete machine.");
+      setIsConfirmingDelete(false);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
   
   // Format timestamp to readable date
   const formatDate = (timestamp: Timestamp) => {
@@ -111,44 +175,162 @@ const MachineDetailsModal: React.FC<MachineModalProps> = ({ machine, isOpen, onC
         
         <div className="mb-4">
           <p className={`text-sm mb-1 font-medium ${theme === 'dark' ? 'text-gray-300' : 'text-gray-700'}`}>Description:</p>
-          <div className={`p-3 rounded ${theme === 'dark' ? 'bg-gray-700' : 'bg-gray-100'}`}>
-            <p className="text-sm">
-              {machine.description || "No description provided."}
-            </p>
-          </div>
+          {isEditing ? (
+            <div className="space-y-3">
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                placeholder="Machine title"
+                className={`w-full px-3 py-2 rounded border text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 ${
+                  theme === 'dark'
+                    ? 'bg-gray-700 border-gray-600 text-white'
+                    : 'bg-white border-gray-300 text-gray-900'
+                }`}
+              />
+              <textarea
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                placeholder="Description (optional)"
+                rows={3}
+                className={`w-full px-3 py-2 rounded border text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 ${
+                  theme === 'dark'
+                    ? 'bg-gray-700 border-gray-600 text-white'
+                    : 'bg-white border-gray-300 text-gray-900'
+                }`}
+              />
+            </div>
+          ) : (
+            <div className={`p-3 rounded ${theme === 'dark' ? 'bg-gray-700' : 'bg-gray-100'}`}>
+              <p className="text-sm">
+                {machine.description || "No description provided."}
+              </p>
+            </div>
+          )}
         </div>
-        
+
+        {actionError && (
+          <p className="mb-3 text-sm text-red-500">{actionError}</p>
+        )}
+
         <div className="mb-6">
           <p className={`text-sm mb-1 ${theme === 'dark' ? 'text-gray-400' : 'text-gray-500'}`}>
             Created: {formatDate(machine.createdAt)}
           </p>
         </div>
-        
-        <div className="flex justify-end space-x-3">
-          <button
-            onClick={onClose}
-            className={`px-4 py-2 rounded ${
-              theme === 'dark'
-                ? 'bg-gray-700 hover:bg-gray-600 text-white'
-                : 'bg-gray-200 hover:bg-gray-300 text-gray-800'
-            }`}
-          >
-            Close
-          </button>
-          <button
-            onClick={openMachine}
-            className={`px-4 py-2 rounded flex items-center ${
-              theme === 'dark'
-                ? 'bg-blue-600 hover:bg-blue-700 text-white'
-                : 'bg-blue-500 hover:bg-blue-600 text-white'
-            }`}
-          >
-            <span>Open Machine</span>
-            <svg xmlns="http://www.w3.org/2000/svg" className="ml-1 h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-              <path d="M11 3a1 1 0 100 2h2.586l-6.293 6.293a1 1 0 101.414 1.414L15 6.414V9a1 1 0 102 0V4a1 1 0 00-1-1h-5z" />
-              <path d="M5 5a2 2 0 00-2 2v8a2 2 0 002 2h8a2 2 0 002-2v-3a1 1 0 10-2 0v3H5V7h3a1 1 0 000-2H5z" />
-            </svg>
-          </button>
+
+        {isConfirmingDelete ? (
+          <div className={`p-3 mb-4 rounded border ${
+            theme === 'dark' ? 'bg-red-900/30 border-red-700' : 'bg-red-50 border-red-200'
+          }`}>
+            <p className={`text-sm mb-3 ${theme === 'dark' ? 'text-red-200' : 'text-red-700'}`}>
+              Permanently delete &ldquo;{machine.title}&rdquo;?
+            </p>
+            <div className="flex justify-end space-x-2">
+              <button
+                onClick={() => setIsConfirmingDelete(false)}
+                disabled={isSubmitting}
+                className={`px-3 py-1.5 text-sm rounded ${
+                  theme === 'dark' ? 'bg-gray-700 hover:bg-gray-600 text-white' : 'bg-gray-200 hover:bg-gray-300 text-gray-800'
+                }`}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDelete}
+                disabled={isSubmitting}
+                className="px-3 py-1.5 text-sm rounded bg-red-600 hover:bg-red-700 text-white disabled:opacity-50"
+              >
+                {isSubmitting ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap justify-between items-center gap-2">
+          <div className="flex space-x-2">
+            {machine.id && !isEditing && !isConfirmingDelete && (
+              <>
+                <button
+                  onClick={() => setIsEditing(true)}
+                  className={`px-3 py-2 text-sm rounded ${
+                    theme === 'dark'
+                      ? 'bg-gray-700 hover:bg-gray-600 text-teal-300'
+                      : 'bg-gray-100 hover:bg-gray-200 text-teal-700'
+                  }`}
+                >
+                  Edit
+                </button>
+                <button
+                  onClick={() => setIsConfirmingDelete(true)}
+                  className={`px-3 py-2 text-sm rounded ${
+                    theme === 'dark'
+                      ? 'bg-gray-700 hover:bg-red-900/50 text-red-400'
+                      : 'bg-gray-100 hover:bg-red-100 text-red-600'
+                  }`}
+                >
+                  Delete
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex justify-end space-x-2">
+            {isEditing ? (
+              <>
+                <button
+                  onClick={() => {
+                    setIsEditing(false);
+                    setEditTitle(machine.title);
+                    setEditDescription(machine.description || "");
+                    setActionError(null);
+                  }}
+                  disabled={isSubmitting}
+                  className={`px-4 py-2 text-sm rounded ${
+                    theme === 'dark'
+                      ? 'bg-gray-700 hover:bg-gray-600 text-white'
+                      : 'bg-gray-200 hover:bg-gray-300 text-gray-800'
+                  }`}
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSaveEdit}
+                  disabled={isSubmitting}
+                  className="px-4 py-2 text-sm rounded bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Saving...' : 'Save'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={onClose}
+                  className={`px-4 py-2 text-sm rounded ${
+                    theme === 'dark'
+                      ? 'bg-gray-700 hover:bg-gray-600 text-white'
+                      : 'bg-gray-200 hover:bg-gray-300 text-gray-800'
+                  }`}
+                >
+                  Close
+                </button>
+                <button
+                  onClick={openMachine}
+                  className={`px-4 py-2 text-sm rounded flex items-center ${
+                    theme === 'dark'
+                      ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                      : 'bg-blue-500 hover:bg-blue-600 text-white'
+                  }`}
+                >
+                  <span>Open Machine</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" className="ml-1 h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M11 3a1 1 0 100 2h2.586l-6.293 6.293a1 1 0 101.414 1.414L15 6.414V9a1 1 0 102 0V4a1 1 0 00-1-1h-5z" />
+                    <path d="M5 5a2 2 0 00-2 2v8a2 2 0 002 2h8a2 2 0 002-2v-3a1 1 0 10-2 0v3H5V7h3a1 1 0 000-2H5z" />
+                  </svg>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -368,6 +550,8 @@ export default function ProfilePage() {
       }
 
       // Handle streak logic
+      const userId = user.uid;
+      if (!userId) return;
       const handleStreak = async () => {
         setIsStreakLoading(true);
         try {
@@ -375,8 +559,8 @@ export default function ProfilePage() {
           setIsOffline(!navigator.onLine);
 
           // Fetch previous streak BEFORE updating
-          const previous = await getUserStreak(user.uid);
-          const updated = await updateUserStreak(user.uid);
+          const previous = await getUserStreak(userId);
+          const updated = await updateUserStreak(userId);
           
           setStreak(updated.currentStreak);
           setHighestStreak(updated.highestStreak);
@@ -392,7 +576,7 @@ export default function ProfilePage() {
           setShowErrorPopup(true);
           // Use local streak data if available
           try {
-            const rawLocalStreak = localStorage.getItem(`streak_${user.uid}`);
+            const rawLocalStreak = localStorage.getItem(`streak_${userId}`);
             if (rawLocalStreak) {
               const localStreak = JSON.parse(rawLocalStreak);
               if (localStreak && localStreak.currentStreak != null) {
@@ -420,11 +604,68 @@ export default function ProfilePage() {
   }, [user?.uid]);
 
   // Stats section data with real counts
+  const simulationsRun = user?.uid && isClient ? getSimulationCount(user.uid) : 0;
   const stats = [
     { name: "Automata Created", value: savedMachines.length.toString() },
-    { name: "Simulations Run", value: "0" }, // Update with real data later
+    { name: "Simulations Run", value: simulationsRun.toString() },
     { name: "Saved Projects", value: savedMachines.length.toString() },
   ];
+
+  // Filter & sort state for saved machines
+  const [machineSearch, setMachineSearch] = useState("");
+  const [machineTypeFilter, setMachineTypeFilter] = useState("ALL");
+  const [machineSort, setMachineSort] = useState<"newest" | "oldest" | "az" | "za">("newest");
+
+  const filteredMachines = savedMachines
+    .filter((machine) => {
+      const q = machineSearch.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        machine.title.toLowerCase().includes(q) ||
+        (machine.description || "").toLowerCase().includes(q);
+
+      const typeLower = machine.machineType.toLowerCase();
+      const matchesType =
+        machineTypeFilter === "ALL" ||
+        (machineTypeFilter === "DFA" && typeLower.includes("deterministic") && !typeLower.includes("non-deterministic")) ||
+        (machineTypeFilter === "NFA" && typeLower.includes("non-deterministic")) ||
+        (machineTypeFilter === "PDA" && typeLower.includes("pushdown")) ||
+        (machineTypeFilter === "TM" && typeLower.includes("turing")) ||
+        (machineTypeFilter === "FSM" && (typeLower.includes("moore") || typeLower.includes("mealy") || typeLower.includes("fsm")));
+
+      return matchesSearch && matchesType;
+    })
+    .sort((a, b) => {
+      if (machineSort === "oldest") {
+        return (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0);
+      }
+      if (machineSort === "az") {
+        return a.title.localeCompare(b.title);
+      }
+      if (machineSort === "za") {
+        return b.title.localeCompare(a.title);
+      }
+      return (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0);
+    });
+
+  const handleUpdateMachine = async (
+    machineId: string,
+    updates: { title: string; description: string }
+  ) => {
+    await updateMachine(machineId, updates);
+    setSavedMachines((prev) =>
+      prev.map((m) => (m.id === machineId ? { ...m, ...updates } : m))
+    );
+    setSelectedMachine((prev) =>
+      prev && prev.id === machineId ? { ...prev, ...updates } : prev
+    );
+  };
+
+  const handleDeleteMachine = async (machineId: string) => {
+    await deleteMachine(machineId);
+    setSavedMachines((prev) => prev.filter((m) => m.id !== machineId));
+    setSelectedMachine(null);
+  };
   
   // Format date for display
   const formatDate = (timestamp: Timestamp) => {
@@ -643,17 +884,64 @@ export default function ProfilePage() {
             isDark ? "bg-gray-800" : "bg-white"
           }`}
         >
-          <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center">
+          <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex flex-col gap-3 md:flex-row md:justify-between md:items-center">
             <div>
               <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
                 Saved Machines
               </h2>
               {!isLoading && !error && (
                 <p className={`text-sm mt-1 ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                  {savedMachines.length} {savedMachines.length === 1 ? 'machine' : 'machines'} saved
+                  {filteredMachines.length} of {savedMachines.length} {savedMachines.length === 1 ? 'machine' : 'machines'}
                 </p>
               )}
             </div>
+            {!isLoading && !error && savedMachines.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={machineSearch}
+                  onChange={(e) => setMachineSearch(e.target.value)}
+                  placeholder="Search machines..."
+                  className={`px-3 py-1.5 text-sm rounded border focus:outline-none focus:ring-1 focus:ring-teal-500 ${
+                    isDark
+                      ? 'bg-gray-700 border-gray-600 text-white placeholder-gray-400'
+                      : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                  }`}
+                />
+                <select
+                  value={machineTypeFilter}
+                  onChange={(e) => setMachineTypeFilter(e.target.value)}
+                  aria-label="Filter by machine type"
+                  className={`px-3 py-1.5 text-sm rounded border focus:outline-none focus:ring-1 focus:ring-teal-500 ${
+                    isDark
+                      ? 'bg-gray-700 border-gray-600 text-white'
+                      : 'bg-white border-gray-300 text-gray-900'
+                  }`}
+                >
+                  <option value="ALL">All Types</option>
+                  <option value="DFA">DFA</option>
+                  <option value="NFA">NFA</option>
+                  <option value="PDA">PDA</option>
+                  <option value="TM">Turing Machine</option>
+                  <option value="FSM">FSM</option>
+                </select>
+                <select
+                  value={machineSort}
+                  onChange={(e) => setMachineSort(e.target.value as "newest" | "oldest" | "az" | "za")}
+                  aria-label="Sort saved machines"
+                  className={`px-3 py-1.5 text-sm rounded border focus:outline-none focus:ring-1 focus:ring-teal-500 ${
+                    isDark
+                      ? 'bg-gray-700 border-gray-600 text-white'
+                      : 'bg-white border-gray-300 text-gray-900'
+                  }`}
+                >
+                  <option value="newest">Newest</option>
+                  <option value="oldest">Oldest</option>
+                  <option value="az">Title A–Z</option>
+                  <option value="za">Title Z–A</option>
+                </select>
+              </div>
+            )}
           </div>
           
           {error ? (
@@ -677,9 +965,15 @@ export default function ProfilePage() {
                 You haven't saved any machines yet. Create and save a machine to see it here.
               </p>
             </div>
+          ) : filteredMachines.length === 0 ? (
+            <div className="p-6 text-center">
+              <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                No machines match your current search or filter.
+              </p>
+            </div>
           ) : (
             <div className="divide-y divide-gray-200 dark:divide-gray-700">
-              {savedMachines.map((machine) => (
+              {filteredMachines.map((machine) => (
                 <div 
                   key={machine.id} 
                   className="p-6 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer transition-colors"
@@ -743,6 +1037,8 @@ export default function ProfilePage() {
         machine={selectedMachine}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
+        onUpdate={handleUpdateMachine}
+        onDelete={handleDeleteMachine}
       />
       
       {/* Streak popup */}
