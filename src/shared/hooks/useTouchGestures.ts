@@ -153,7 +153,6 @@ export const useTouchGestures = ({
       // If movement is small, treat as tap
       if (distance < 10) {
         // Could emit tap event here if needed
-        console.log('Tap detected');
       }
     }
 
