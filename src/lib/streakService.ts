@@ -1,15 +1,31 @@
 import { db } from './firebase';
-import { collection, doc, getDoc, setDoc, Timestamp, enableIndexedDbPersistence } from 'firebase/firestore';
+import { doc, getDoc, setDoc, Timestamp, enableIndexedDbPersistence } from 'firebase/firestore';
 
-enableIndexedDbPersistence(db).catch((err) => {
-  if (err.code === 'failed-precondition') {
-    console.error('Multiple tabs open, persistence can only be enabled in one tab at a time.');
-  } else if (err.code === 'unimplemented') {
-    console.error('The current browser does not support all of the features required to enable persistence');
-  } else {
-    console.error('Error enabling persistence:', err);
-  }
-});
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
+
+const isBrowser = (): boolean => typeof window !== 'undefined';
+
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+// Convert a Timestamp's local calendar date to a UTC day index so day diffs
+// are always exact integers even across Daylight Saving Time transitions.
+const getCalendarDayNumber = (timestamp: Timestamp): number => {
+  const date = new Date(timestamp.toMillis());
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / MS_PER_DAY;
+};
+
+if (isBrowser()) {
+  enableIndexedDbPersistence(db).catch((err) => {
+    if (err.code === 'failed-precondition') {
+      console.error('Multiple tabs open, persistence can only be enabled in one tab at a time.');
+    } else if (err.code === 'unimplemented') {
+      console.error('The current browser does not support all of the features required to enable persistence');
+    } else {
+      console.error('Error enabling persistence:', err);
+    }
+  });
+}
 
 export interface UserStreak {
   userId: string;
@@ -19,10 +35,11 @@ export interface UserStreak {
 }
 
 interface QueuedLogin {
-  timestamp: number; 
+  timestamp: number;
 }
 
 const getLocalStreak = (userId: string): UserStreak | null => {
+  if (!isBrowser()) return null;
   try {
     const streakData = localStorage.getItem(`streak_${userId}`);
     if (streakData) {
@@ -42,6 +59,7 @@ const getLocalStreak = (userId: string): UserStreak | null => {
 };
 
 const setLocalStreak = (streak: UserStreak): void => {
+  if (!isBrowser()) return;
   try {
     const dataToStore = {
       userId: streak.userId,
@@ -56,6 +74,7 @@ const setLocalStreak = (streak: UserStreak): void => {
 };
 
 const getQueuedLogins = (userId: string): QueuedLogin[] => {
+  if (!isBrowser()) return [];
   try {
     const queuedData = localStorage.getItem(`queued_logins_${userId}`);
     return queuedData ? JSON.parse(queuedData) : [];
@@ -65,8 +84,8 @@ const getQueuedLogins = (userId: string): QueuedLogin[] => {
   }
 };
 
-
 const setQueuedLogins = (userId: string, logins: QueuedLogin[]): void => {
+  if (!isBrowser()) return;
   try {
     localStorage.setItem(`queued_logins_${userId}`, JSON.stringify(logins));
   } catch (error) {
@@ -74,25 +93,20 @@ const setQueuedLogins = (userId: string, logins: QueuedLogin[]): void => {
   }
 };
 
-
 const calculateStreakFromLogins = (loginDates: Timestamp[]): { currentStreak: number; highestStreak: number; lastLogin: Timestamp } => {
   if (loginDates.length === 0) {
     return { currentStreak: 0, highestStreak: 0, lastLogin: Timestamp.now() };
   }
 
-  const sortedDates = loginDates
-    .map((ts) => new Date(ts.toMillis()))
-    .sort((a, b) => b.getTime() - a.getTime());
+  const sortedTimestamps = [...loginDates].sort((a, b) => b.toMillis() - a.toMillis());
 
   let currentStreak = 1;
   let highestStreak = 1;
-  let currentDate = new Date(sortedDates[0]);
-  currentDate.setHours(0, 0, 0, 0);
+  let currentDay = getCalendarDayNumber(sortedTimestamps[0]);
 
-  for (let i = 1; i < sortedDates.length; i++) {
-    const prevDate = new Date(sortedDates[i]);
-    prevDate.setHours(0, 0, 0, 0);
-    const diffDays = (currentDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60 * 24);
+  for (let i = 1; i < sortedTimestamps.length; i++) {
+    const prevDay = getCalendarDayNumber(sortedTimestamps[i]);
+    const diffDays = currentDay - prevDay;
 
     if (diffDays === 1) {
       currentStreak++;
@@ -100,15 +114,15 @@ const calculateStreakFromLogins = (loginDates: Timestamp[]): { currentStreak: nu
         highestStreak = currentStreak;
       }
     } else if (diffDays > 1) {
-      break; 
+      break;
     }
-    currentDate = prevDate;
+    currentDay = prevDay;
   }
 
   return {
     currentStreak,
     highestStreak,
-    lastLogin: Timestamp.fromDate(sortedDates[0]),
+    lastLogin: sortedTimestamps[0],
   };
 };
 
@@ -116,7 +130,6 @@ export const getUserStreak = async (userId: string): Promise<UserStreak> => {
   try {
     const streakRef = doc(db, 'streaks', userId);
     const streakSnap = await getDoc(streakRef);
-    const isFromCache = streakSnap.metadata.fromCache;
     let streakData: UserStreak;
 
     if (streakSnap.exists()) {
@@ -128,7 +141,6 @@ export const getUserStreak = async (userId: string): Promise<UserStreak> => {
         lastLogin: data.lastLogin || Timestamp.now(),
       };
       setLocalStreak(streakData);
-      console.log(`Streak data retrieved from ${isFromCache ? 'Firestore cache' : 'Firestore server'}`);
       return streakData;
     }
 
@@ -141,14 +153,12 @@ export const getUserStreak = async (userId: string): Promise<UserStreak> => {
         ...calculateStreakFromLogins(loginTimestamps),
       };
       setLocalStreak(streakData);
-      console.log('Streak data calculated from queued logins in localStorage');
       return streakData;
     }
 
     // Fall back to localStorage streak
     const localStreak = getLocalStreak(userId);
     if (localStreak) {
-      console.log('Streak data retrieved from localStorage (Firestore empty)');
       return localStreak;
     }
 
@@ -160,7 +170,6 @@ export const getUserStreak = async (userId: string): Promise<UserStreak> => {
       lastLogin: Timestamp.now(),
     };
     setLocalStreak(streakData);
-    console.log('Initialized default streak in localStorage');
     return streakData;
   } catch (error) {
     console.error('Error getting user streak from Firestore:', error);
@@ -173,14 +182,12 @@ export const getUserStreak = async (userId: string): Promise<UserStreak> => {
         ...calculateStreakFromLogins(loginTimestamps),
       };
       setLocalStreak(streakData);
-      console.log('Using streak from queued logins due to Firestore error');
       return streakData;
     }
 
     // Fall back to localStorage streak
     const localStreak = getLocalStreak(userId);
     if (localStreak) {
-      console.log('Using streak from localStorage due to Firestore error');
       return localStreak;
     }
 
@@ -192,8 +199,7 @@ export const getUserStreak = async (userId: string): Promise<UserStreak> => {
       lastLogin: Timestamp.now(),
     };
     setLocalStreak(defaultStreak);
-    console.log('Using default streak due to Firestore and localStorage failure');
-    throw new Error(`Failed to get user streak: ${error.message}. Using default values.`);
+    throw new Error(`Failed to get user streak: ${getErrorMessage(error)}. Using default values.`);
   }
 };
 
@@ -204,27 +210,20 @@ export const updateUserStreak = async (userId: string): Promise<UserStreak> => {
   try {
     const streakRef = doc(db, 'streaks', userId);
     const currentTime = Timestamp.now();
-    const currentDate = new Date(currentTime.toMillis());
-    currentDate.setHours(0, 0, 0, 0);
 
     // Get current streak data
     const currentStreakData = await getUserStreak(userId);
-    const lastLoginDate = new Date(currentStreakData.lastLogin.toMillis());
-    lastLoginDate.setHours(0, 0, 0, 0);
 
-    // Calculate difference in days
-    const diffTime = currentDate.getTime() - lastLoginDate.getTime();
-    const diffDays = diffTime / (1000 * 60 * 60 * 24);
+    // Calculate difference in calendar days (DST-safe)
+    const diffDays = getCalendarDayNumber(currentTime) - getCalendarDayNumber(currentStreakData.lastLogin);
 
     let newStreak = currentStreakData.currentStreak;
     let newHighestStreak = currentStreakData.highestStreak;
 
-    if (diffDays > 1) {
-      newStreak = 1; // Reset streak
+    if (diffDays > 1 || newStreak === 0) {
+      newStreak = 1; // Reset streak or initialize first login streak
     } else if (diffDays === 1) {
       newStreak = currentStreakData.currentStreak + 1; // Increment streak
-    } else if (diffDays === 0) {
-      newStreak = currentStreakData.currentStreak; // Same day, no change
     }
 
     if (newStreak > newHighestStreak) {
@@ -242,7 +241,7 @@ export const updateUserStreak = async (userId: string): Promise<UserStreak> => {
     setLocalStreak(updatedStreak);
 
     // Try to update Firestore
-    if (navigator.onLine) {
+    if (isBrowser() && navigator.onLine) {
       // Sync any queued logins first
       const queuedLogins = getQueuedLogins(userId);
       if (queuedLogins.length > 0) {
@@ -254,20 +253,17 @@ export const updateUserStreak = async (userId: string): Promise<UserStreak> => {
         await setDoc(streakRef, syncedStreak);
         setLocalStreak(syncedStreak);
         setQueuedLogins(userId, []); // Clear queue
-        console.log('Synced queued logins and current login to Firestore');
         return syncedStreak;
       }
 
       // Update Firestore with current streak
       await setDoc(streakRef, updatedStreak);
-      console.log('Streak updated in Firestore and localStorage');
       return updatedStreak;
     } else {
       // Queue login if offline
       const queuedLogins = getQueuedLogins(userId);
       queuedLogins.push({ timestamp: currentTime.toMillis() });
       setQueuedLogins(userId, queuedLogins);
-      console.log('Offline: Login queued in localStorage, Firestore write pending');
       return updatedStreak;
     }
   } catch (error) {
@@ -284,7 +280,6 @@ export const updateUserStreak = async (userId: string): Promise<UserStreak> => {
       ...calculateStreakFromLogins(loginTimestamps),
     };
     setLocalStreak(fallbackStreak);
-    console.log('Firestore failed: Login queued in localStorage, using calculated streak');
-    throw new Error(`Failed to update streak in Firestore: ${error.message}. Login queued locally.`);
+    throw new Error(`Failed to update streak in Firestore: ${getErrorMessage(error)}. Login queued locally.`);
   }
 };
