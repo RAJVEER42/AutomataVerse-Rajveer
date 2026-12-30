@@ -386,15 +386,22 @@ export default function ProfilePage() {
             setMotivationalMessage(messages[Math.floor(Math.random() * messages.length)]);
             setShowStreakPopup(true);
           }
-        } catch (err) {
+        } catch (err: unknown) {
           console.error('Failed to handle streak:', err);
-          setError(err.message);
+          setError(err instanceof Error ? err.message : 'Failed to update streak.');
           setShowErrorPopup(true);
           // Use local streak data if available
-          const localStreak = JSON.parse(localStorage.getItem(`streak_${user.uid}`) || '{}');
-          if (localStreak && localStreak.currentStreak != null) {
-            setStreak(localStreak.currentStreak);
-            setHighestStreak(localStreak.highestStreak);
+          try {
+            const rawLocalStreak = localStorage.getItem(`streak_${user.uid}`);
+            if (rawLocalStreak) {
+              const localStreak = JSON.parse(rawLocalStreak);
+              if (localStreak && localStreak.currentStreak != null) {
+                setStreak(localStreak.currentStreak);
+                setHighestStreak(localStreak.highestStreak);
+              }
+            }
+          } catch (parseErr) {
+            console.error('Failed to parse local streak data:', parseErr);
           }
         } finally {
           setIsStreakLoading(false);
