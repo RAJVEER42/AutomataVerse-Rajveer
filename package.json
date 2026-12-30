@@ -51,6 +51,6 @@
   "allowScripts": {
     "@firebase/util@1.11.0": true,
     "canvas@3.1.0": true,
-    "protobufjs@7.4.0": true
+    "protobufjs@7.6.6": true
   }
 }
