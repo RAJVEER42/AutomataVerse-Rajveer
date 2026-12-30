@@ -1,7 +1,7 @@
 'use client';
 
 import React, { Suspense } from 'react';
-import AutomataSimulator from './ AutomataSimulator';
+import AutomataSimulator from './AutomataSimulator';
 import { useTheme } from '../context/ThemeContext';
 import Navbar from '../components/Navbar';
 
