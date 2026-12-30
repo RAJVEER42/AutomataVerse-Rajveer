@@ -1,38 +1,42 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Stage, Layer } from 'react-konva';
-import dynamic from 'next/dynamic';
-import ControlPanel from './components/ControlPanel';
-import InputPopup from './components/InputPopup';
-import StackPanel from './components/StackPanel';
-import { Node, NodeMap, HighlightedTransition, StageProps, PDAState, Stack } from './type';
+
 import Konva from 'konva';
 import { KonvaEventObject } from 'konva/lib/Node';
-import { useTheme } from '../../app/context/ThemeContext';
-import PDAInfoPanel from './components/PDAInfoPanel';
-import TestInputPanel from './components/TestInputPanel';
-import { 
-  deserializePDA,
-  encodePDAForURL, 
-  validatePDA, 
-  getNextConfigurations,
-  batchTestPDA
-} from './utils/pdaSerializer';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import JsonInputDialog from './components/JsonInputDialog';
+import React, { useEffect, useRef, useState } from 'react';
+import { useAuthState } from 'react-firebase-hooks/auth';
+import { Layer, Stage } from 'react-konva';
+import SaveMachineToast from '../../app/components/SaveMachineToast';
+import { useTheme } from '../../app/context/ThemeContext';
 import { auth } from '../../lib/firebase';
 import { saveMachine } from '../../lib/machineService';
-import SaveMachineToast from '../../app/components/SaveMachineToast';
-import { useAuthState } from 'react-firebase-hooks/auth';
-import ProblemPanel from './components/ProblemPanel';
+import ControlPanel from './components/ControlPanel';
+import PDAInfoPanel from './components/PDAInfoPanel';
+import StackPanel from './components/StackPanel';
+// Import generic components
+import InputPopup from '../../shared/components/InputPopup';
+import JsonInputDialog from '../../shared/components/JsonInputDialog';
+import ProblemPanel from '../../shared/components/ProblemPanel';
+import TestInputPanel from '../../shared/components/TestInputPanel';
+import { getFieldsForSimulator, formatTransitionValue } from '../../shared/configs/inputConfigs';
+import { PDA_PROBLEMS } from './problemsets/problems';
+import { HighlightedTransition, Node, NodeMap, PDAState, Stack, StageProps } from './type';
+import {
+  batchTestPDA,
+  deserializePDA,
+  encodePDAForURL,
+  getNextConfigurations,
+  validatePDA
+} from './utils/pdaSerializer';
 
 // Dynamically import the NodeCanvas component to prevent SSR issues with Konva
 const DynamicNodeCanvas = dynamic(() => import('./components/NodeCanvas'), {
   ssr: false,
 });
 
-const DynamicGridCanvas = dynamic(() => import('./components/Grid'), {
+const DynamicGridCanvas = dynamic(() => import('../../shared/components/Grid'), {
   ssr: false,
 });
 
@@ -237,16 +241,11 @@ const AutomataSimulator: React.FC<PushdownAutomataSimulatorProps> = ({ initialPD
     );
   };
 
-  const handleSymbolInputSubmit = (transitionInfo: string): void => {
+  const handleTransitionSubmit = (values: Record<string, string>): void => {
+    const transitionInfo = formatTransitionValue('PDA', values);
+    
     if (!transitionInfo) {
       console.warn("Invalid transition format");
-      return;
-    }
-    
-    // Verify transition format: "input,pop,push"
-    const parts = transitionInfo.split(',');
-    if (parts.length !== 3) {
-      console.warn("Invalid transition format. Expected format is 'input,pop,push'");
       return;
     }
     
@@ -941,8 +940,9 @@ const AutomataSimulator: React.FC<PushdownAutomataSimulatorProps> = ({ initialPD
       
       {!problemId && (
         <TestInputPanel 
+          simulatorType="PDA"
           onTestInput={handleTestInput} 
-          onSharePDA={sharePDA}
+          onShareMachine={sharePDA}
         />
       )}
       
@@ -1014,7 +1014,9 @@ const AutomataSimulator: React.FC<PushdownAutomataSimulatorProps> = ({ initialPD
         <InputPopup
           isOpen={isPopupOpen}
           onClose={handleInputClose}
-          onSubmit={handleSymbolInputSubmit}
+          onSubmit={handleTransitionSubmit}
+          title="Add Transition"
+          fields={getFieldsForSimulator('PDA')}
         />
       )}
       
@@ -1022,8 +1024,9 @@ const AutomataSimulator: React.FC<PushdownAutomataSimulatorProps> = ({ initialPD
         isOpen={jsonInputOpen}
         onClose={() => setJsonInputOpen(false)}
         onSubmit={handleJsonInputSubmit}
-        jsonInput={jsonInput}
-        setJsonInput={setJsonInput}
+        value={jsonInput}
+        onChange={setJsonInput}
+        simulatorType="PDA"
       />
       
       <SaveMachineToast
@@ -1033,9 +1036,10 @@ const AutomataSimulator: React.FC<PushdownAutomataSimulatorProps> = ({ initialPD
       />
       
       {/* Add the problem panel if a problem ID is provided */}
-      {problemId && (
+      {problemId && PDA_PROBLEMS[problemId] && (
         <ProblemPanel
-          problemId={problemId}
+          problem={PDA_PROBLEMS[problemId]}
+          simulatorType="PDA"
           onTestSolution={handleTestSolution}
         />
       )}

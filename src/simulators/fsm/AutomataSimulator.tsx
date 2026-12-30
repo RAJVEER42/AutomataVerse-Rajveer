@@ -1,42 +1,44 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Stage, Layer } from 'react-konva';
-import dynamic from 'next/dynamic';
-import ControlPanel from './components/ControlPanel';
-import InputPopup from './components/InputPopup';
-import OutputPanel from './components/OutputPanel';
-import ProblemPanel from './components/ProblemPanel';
-import { Node, NodeMap, HighlightedTransition, StageProps, FSMState, MachineType, Transition } from './type';
+
+
 import Konva from 'konva';
 import { KonvaEventObject } from 'konva/lib/Node';
-import { useTheme } from '../../app/context/ThemeContext';
-import TestInputPanel from './components/TestInputPanel';
-import { 
-  deserializeFSM, 
-  SerializedFSM, 
-  serializeFSM, 
-  encodeFSMForURL, 
-  validateFSM, 
-  getNextConfiguration,
-  testFSM,
-  batchTestFSM,
-  TestCase
-} from './utils/fsmSerializer';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
-import JsonInputDialog from './components/JsonInputDialog';
-import FSMInfoPanel from './components/FSMInfoPanel';
+import React, { useEffect, useRef, useState } from 'react';
+import { useAuthState } from 'react-firebase-hooks/auth';
+import { Layer, Stage } from 'react-konva';
+import SaveMachineToast from '../../app/components/SaveMachineToast';
+import { useTheme } from '../../app/context/ThemeContext';
 import { auth } from '../../lib/firebase';
 import { saveMachine } from '../../lib/machineService';
-import SaveMachineToast from '../../app/components/SaveMachineToast';
-import { useAuthState } from 'react-firebase-hooks/auth';
+import ControlPanel from './components/ControlPanel';
+import FSMInfoPanel from './components/FSMInfoPanel';
+import OutputPanel from './components/OutputPanel';
+// Import generic components
+import InputPopup from '../../shared/components/InputPopup';
+import JsonInputDialog from '../../shared/components/JsonInputDialog';
+import ProblemPanel from '../../shared/components/ProblemPanel';
+import TestInputPanel from '../../shared/components/TestInputPanel';
+import { getFieldsForSimulator, formatTransitionValue } from '../../shared/configs/inputConfigs';
+import { FSMState, HighlightedTransition, MachineType, Node, NodeMap, StageProps, Transition } from './type';
+import {
+  batchTestFSM,
+  deserializeFSM,
+  encodeFSMForURL,
+  getNextConfiguration,
+  TestCase,
+  testFSM,
+  validateFSM
+} from './utils/fsmSerializer';
 
 // Dynamically import the NodeCanvas component to prevent SSR issues with Konva
 const DynamicNodeCanvas = dynamic(() => import('./components/NodeCanvas'), {
   ssr: false,
 });
 
-const DynamicGridCanvas = dynamic(() => import('./components/Grid'), {
+const DynamicGridCanvas = dynamic(() => import('../../shared/components/Grid'), {
   ssr: false,
 });
 
@@ -276,7 +278,10 @@ const AutomataSimulator: React.FC<AutomataSimulatorProps> = ({ initialMachine, p
     );
   };
 
-  const handleSymbolInputSubmit = (inputSymbol: string, outputSymbol?: string): void => {
+  const handleTransitionSubmit = (values: Record<string, string>): void => {
+    const inputSymbol = values.input;
+    const outputSymbol = values.output;
+    
     if (!inputSymbol) {
       console.warn("Invalid input symbol");
       return;
@@ -698,6 +703,15 @@ const AutomataSimulator: React.FC<AutomataSimulatorProps> = ({ initialMachine, p
       handleRun();
     }, 100);
   };
+  
+  // For individual string testing
+  const handleSingleTest = (testString: string): string => {
+    if (!validateCurrentMachine()) {
+      return 'Invalid FSM';
+    }
+    
+    return testFSM(testString, nodeMap, finiteNodes, machineType);
+  };
 
   // Calculate all input and output symbols used in the machine
   const getSymbols = (): { inputAlphabet: string[], outputAlphabet: string[] } => {
@@ -837,29 +851,129 @@ const AutomataSimulator: React.FC<AutomataSimulatorProps> = ({ initialMachine, p
     setFiniteNodes(new Set<string>());
   };
 
-  // Function to test the current FSM against a test string
-  const testSolution = (testString: string): string => {
+  // Function to test the current FSM against test cases
+  const testSolution = (acceptStrings: string[], rejectStrings: string[]): any => {
     if (!validateCurrentMachine()) {
-      return 'Invalid FSM';
+      return {
+        passed: false,
+        acceptResults: [],
+        rejectResults: [],
+        summary: 'Invalid FSM'
+      };
     }
     
-    // Use the utility function to test the FSM
-    return testFSM(testString, nodeMap, finiteNodes, machineType);
-  };
-  
-  // Function to batch test the current FSM against all test cases
-  const batchTestSolution = () => {
-    if (!problem || !problem.testStrings) {
-      return { passed: 0, total: 0, results: [] };
+    // For FSM problems, we need to check output sequences, not just acceptance
+    if (problem && problem.testStrings) {
+      const testResults = problem.testStrings.map((testCase: { input: string; expectedOutput: string }, idx: number) => {
+        try {
+          // Simulate the FSM to get the output sequence
+          const initialState = 'q0';
+          let currentStateId = initialState;
+          let outputSequence: string[] = [];
+          
+          // For Moore machines, add initial state output
+          if (machineType === 'Moore' && nodeMap[currentStateId]) {
+            outputSequence.push(nodeMap[currentStateId].output || '');
+          }
+          
+          // Process each input symbol
+          for (let i = 0; i < testCase.input.length; i++) {
+            const symbol = testCase.input[i];
+            const currentNode = nodeMap[currentStateId];
+            
+            if (!currentNode) {
+              throw new Error(`State ${currentStateId} not found`);
+            }
+            
+            // Find transition for this input symbol
+            const transition = currentNode.transitions.find(t => t.inputSymbol === symbol);
+            
+            if (!transition) {
+              throw new Error(`No transition found for symbol '${symbol}' from state ${currentStateId}`);
+            }
+            
+            // For Mealy machines, add transition output
+            if (machineType === 'Mealy' && transition.outputSymbol) {
+              outputSequence.push(transition.outputSymbol);
+            }
+            
+            // Move to next state
+            currentStateId = transition.targetid;
+            
+            // For Moore machines, add state output after transition
+            if (machineType === 'Moore' && nodeMap[currentStateId] && i < testCase.input.length - 1) {
+              outputSequence.push(nodeMap[currentStateId].output || '');
+            }
+          }
+          
+          // Get the final output
+          const actualOutput = outputSequence.join('');
+          const expected = testCase.expectedOutput;
+          const passed = actualOutput === expected;
+          
+          return {
+            string: testCase.input,
+            accepted: passed,
+            expected: true,
+            actualOutput,
+            expectedOutput: expected
+          };
+        } catch (error) {
+          return {
+            string: testCase.input,
+            accepted: false,
+            expected: true,
+            error: error instanceof Error ? error.message : 'Unknown error'
+          };
+        }
+      });
+      
+      const passedCount = testResults.filter((r: any) => r.accepted).length;
+      const totalCount = testResults.length;
+      const passed = passedCount === totalCount;
+      
+      return {
+        passed,
+        acceptResults: testResults,
+        rejectResults: [],
+        summary: `${passedCount}/${totalCount} test cases passed`
+      };
     }
     
-    // Use the utility function to batch test the FSM
-    return batchTestFSM(
-      problem.testStrings as TestCase[],
-      nodeMap,
-      finiteNodes,
-      machineType
-    );
+    // Fallback to traditional accept/reject testing for other problem types
+    const acceptResults = acceptStrings.map(str => {
+      const result = testFSM(str, nodeMap, finiteNodes, machineType);
+      const accepted = result === 'Accepted';
+      return {
+        string: str,
+        accepted,
+        expected: true
+      };
+    });
+    
+    const rejectResults = rejectStrings.map(str => {
+      const result = testFSM(str, nodeMap, finiteNodes, machineType);
+      const accepted = result === 'Accepted';
+      return {
+        string: str,
+        accepted,
+        expected: false
+      };
+    });
+    
+    const acceptPassed = acceptResults.every(r => r.accepted === r.expected);
+    const rejectPassed = rejectResults.every(r => r.accepted === r.expected);
+    const passed = acceptPassed && rejectPassed;
+    
+    const passedCount = [...acceptResults, ...rejectResults].filter(r => r.accepted === r.expected).length;
+    const totalCount = acceptResults.length + rejectResults.length;
+    
+    return {
+      passed,
+      acceptResults,
+      rejectResults,
+      summary: `${passedCount}/${totalCount} tests passed`
+    };
   };
 
   if (!isClient) {
@@ -918,6 +1032,7 @@ const AutomataSimulator: React.FC<AutomataSimulatorProps> = ({ initialMachine, p
         <TestInputPanel 
           onTestInput={handleTestInput} 
           onShareMachine={shareMachine}
+          simulatorType="FSM"
         />
       )}
       
@@ -925,8 +1040,7 @@ const AutomataSimulator: React.FC<AutomataSimulatorProps> = ({ initialMachine, p
         <ProblemPanel
           problem={problem}
           onTestSolution={testSolution}
-          onBatchTest={batchTestSolution}
-          isLoading={isLoading}
+          simulatorType="FSM"
         />
       )}
       
@@ -997,25 +1111,31 @@ const AutomataSimulator: React.FC<AutomataSimulatorProps> = ({ initialMachine, p
       <InputPopup 
         isOpen={isPopupOpen}
         onClose={handleInputClose}
-        onSubmit={handleSymbolInputSubmit}
-        isMealyMachine={machineType === 'Mealy'}
+        onSubmit={handleTransitionSubmit}
+        title={machineType === 'Mealy' ? "Enter Transition Details" : "Enter Transition Input Symbol"}
+        fields={getFieldsForSimulator('FSM', machineType === 'Mealy')}
       />
       
       <InputPopup 
         isOpen={isOutputPopupOpen}
         onClose={handleOutputClose}
-        onSubmit={() => {}}
-        onOutputChange={handleOutputChange}
-        currentOutput={selectedNode?.output || ''}
-        isOutputPopup={true}
+        onSubmit={(values) => handleOutputChange(values.output)}
+        title="Enter State Output"
+        fields={[{
+          name: 'output',
+          label: 'Output Value',
+          placeholder: 'e.g., 0, 1, a, b',
+          required: true
+        }]}
       />
       
       <JsonInputDialog
         isOpen={jsonInputOpen}
         onClose={() => setJsonInputOpen(false)}
-        jsonInput={jsonInput}
-        setJsonInput={setJsonInput}
+        value={jsonInput}
+        onChange={setJsonInput}
         onSubmit={handleJsonInputSubmit}
+        simulatorType="FSM"
       />
       
       <SaveMachineToast
